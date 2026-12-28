@@ -151,7 +151,8 @@ export function resolveMcpOAuthAccessToken(token: string, resource: string): Mcp
     JOIN users ON users.id=mcp_oauth_tokens.userId
     WHERE mcp_oauth_tokens.tokenHash=? AND mcp_oauth_tokens.tokenType='access'
       AND mcp_oauth_tokens.revokedAt IS NULL AND mcp_oauth_tokens.expiresAt>?
-      AND mcp_oauth_tokens.resource=? AND users.disabled=0 AND users.mustChangePassword=0`)
+      AND mcp_oauth_tokens.resource=? AND mcp_oauth_tokens.scope='mcp:tools'
+      AND users.disabled=0 AND users.mustChangePassword=0`)
     .get(tokenHash, now(), resource) as any;
   if (!row) return null;
   db.prepare("UPDATE mcp_oauth_tokens SET lastUsedAt=? WHERE tokenHash=?").run(now(), tokenHash);
