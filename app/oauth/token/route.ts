@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { exchangeAuthorizationCode, rotateRefreshToken } from "@/lib/mcp-oauth";
 import { fetchOAuthClientMetadata } from "@/lib/oauth-client";
 import { publicUrl } from "@/lib/url";
+import { checkLogin, clientIp, recordFailure, recordSuccess } from "@/lib/login-throttle";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +23,13 @@ export async function POST(req: NextRequest) {
   const clientId = String(form.get("client_id") || "");
   const resource = String(form.get("resource") || "");
   const expectedResource = publicUrl(req, "/api/mcp").toString();
-  if (!clientId || resource !== expectedResource) return tokenError("invalid_request");
+  const throttleKeys = ["mcp-oauth-client:" + (clientId || "unknown"), "mcp-oauth-ip:" + clientIp(req)];
+  const throttle = checkLogin(throttleKeys);
+  if (!throttle.allowed) return tokenError("slow_down", 429);
+  if (!clientId || resource !== expectedResource) {
+    recordFailure(throttleKeys);
+    return tokenError("invalid_request");
+  }
   try {
     const client = await fetchOAuthClientMetadata(clientId);
     let result;
@@ -39,10 +46,12 @@ export async function POST(req: NextRequest) {
     } else {
       return tokenError("unsupported_grant_type");
     }
+    recordSuccess(throttleKeys);
     return NextResponse.json(result, { headers: {
       "Cache-Control": "no-store", Pragma: "no-cache", "Access-Control-Allow-Origin": "*"
     } });
   } catch (error) {
+    recordFailure(throttleKeys);
     return tokenError(error instanceof Error && error.message === "invalid_client" ? "invalid_client" : "invalid_grant",
       error instanceof Error && error.message === "invalid_client" ? 401 : 400);
   }
