@@ -55,6 +55,8 @@ export async function fetchOAuthClientMetadata(clientId: string): Promise<OAuthC
 function isAllowedRedirectUri(value: string) {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" || (url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1"));
+    if (url.origin !== "https://chatgpt.com" || url.search || url.hash) return false;
+    return url.pathname === "/connector_platform_oauth_redirect" ||
+      /^\/connector\/oauth\/[A-Za-z0-9_-]+$/.test(url.pathname);
   } catch { return false; }
 }
