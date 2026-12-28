@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
   const clientId = String(form.get("client_id") || "");
   const resource = String(form.get("resource") || "");
   const expectedResource = publicUrl(req, "/api/mcp").toString();
-  const throttleKeys = ["mcp-oauth-client:" + (clientId || "unknown"), "mcp-oauth-ip:" + clientIp(req)];
+  const throttleKeys = ["mcp-oauth-ip:" + clientIp(req), "mcp-oauth-client-ip:" + (clientId || "unknown") + ":" + clientIp(req)];
   const throttle = checkLogin(throttleKeys);
   if (!throttle.allowed) return tokenError("slow_down", 429);
   if (!clientId || resource !== expectedResource) {
@@ -37,13 +37,14 @@ export async function POST(req: NextRequest) {
       const code = String(form.get("code") || "");
       const redirectUri = String(form.get("redirect_uri") || "");
       const verifier = String(form.get("code_verifier") || "");
-      if (!code || !verifier || !client.redirect_uris.includes(redirectUri)) return tokenError("invalid_grant");
+      if (!code || !verifier || !client.redirect_uris.includes(redirectUri)) { recordFailure(throttleKeys); return tokenError("invalid_grant"); }
       result = exchangeAuthorizationCode({ code, clientId, redirectUri, resource, codeVerifier: verifier });
     } else if (grantType === "refresh_token") {
       const refreshToken = String(form.get("refresh_token") || "");
-      if (!refreshToken) return tokenError("invalid_grant");
+      if (!refreshToken) { recordFailure(throttleKeys); return tokenError("invalid_grant"); }
       result = rotateRefreshToken({ refreshToken, clientId, resource });
     } else {
+      recordFailure(throttleKeys);
       return tokenError("unsupported_grant_type");
     }
     recordSuccess(throttleKeys);
