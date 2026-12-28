@@ -165,3 +165,12 @@ export function pruneMcpOAuthArtifacts() {
   db.prepare("DELETE FROM mcp_oauth_tokens WHERE expiresAt<? AND revokedAt IS NOT NULL")
     .run(cutoff - 30 * 24 * 60 * 60 * 1000);
 }
+
+export function listMcpOAuthFamilies(userId: number) {
+  return db.prepare(`SELECT familyId, clientId, resource, MIN(createdAt) AS createdAt,
+      MAX(expiresAt) AS expiresAt, MAX(revokedAt) AS revokedAt
+    FROM mcp_oauth_tokens WHERE userId=? GROUP BY familyId,clientId,resource
+    ORDER BY createdAt DESC`).all(userId) as Array<{
+      familyId: string; clientId: string; resource: string; createdAt: number; expiresAt: number; revokedAt: number | null
+    }>;
+}
