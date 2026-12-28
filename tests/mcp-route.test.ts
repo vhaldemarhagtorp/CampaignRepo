@@ -68,6 +68,23 @@ describe("MCP route", () => {
     ).rejects.toThrow("Forbidden");
   });
 
+  it("advertises OAuth security schemes in the unauthenticated tools list", async () => {
+    const res = await call({ jsonrpc: "2.0", id: 4, method: "tools/list", params: {} });
+    const json = await res.json();
+    expect(res.status).toBe(200);
+    expect(json.result.tools.length).toBeGreaterThan(0);
+    expect(json.result.tools[0]._meta.securitySchemes).toEqual([{ type: "oauth2", scopes: ["mcp:tools"] }]);
+  });
+
+  it("returns the ChatGPT tool-level OAuth challenge when a tool is called anonymously", async () => {
+    const res = await call({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "get_page", arguments: { campaignId: 1, slug: "intro" } } });
+    const json = await res.json();
+    expect(res.status).toBe(200);
+    expect(json.result.isError).toBe(true);
+    expect(json.result._meta["mcp/www_authenticate"][0]).toContain('error="invalid_token"');
+    expect(json.result._meta["mcp/www_authenticate"][0]).toContain("error_description");
+  });
+
   it("rejects data calls with no credentials", async () => {
     const res = await call({ jsonrpc: "2.0", id: 3, method: "resources/list", params: {} });
     const json = await res.json();

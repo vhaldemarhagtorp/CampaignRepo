@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { getDb, getUserByApiToken, publicUser } from "@/lib/db";
+import { resolveMcpOAuthAccessToken } from "@/lib/mcp-oauth";
 
 const cookieName = "campaignrepo_session";
 
@@ -41,7 +42,12 @@ export async function requireApiUser(req: Request) {
     }
   }
   if (token) {
-    const user = getUserByApiToken(token.trim());
+    const value = token.trim();
+    const appUrl = process.env.APP_URL?.replace(/\/$/, "");
+    const resource = appUrl ? new URL("/api/mcp", appUrl).toString() : new URL("/api/mcp", req.url).toString();
+    const oauthUser = resolveMcpOAuthAccessToken(value, resource);
+    if (oauthUser) return oauthUser;
+    const user = value.startsWith("crepo_") ? getUserByApiToken(value) : null;
     if (!user) throw new Error("Unauthorized");
     return user;
   }
