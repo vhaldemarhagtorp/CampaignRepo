@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
   const resource = q.get("resource") || "";
   const responseType = q.get("response_type") || "";
   const scope = q.get("scope") || "mcp:tools";
-  const throttleKeys = ["mcp-oauth-client:" + (clientId || "unknown"), "mcp-oauth-ip:" + clientIp(req)];
+  const throttleKeys = ["mcp-oauth-ip:" + clientIp(req), "mcp-oauth-client-ip:" + (clientId || "unknown") + ":" + clientIp(req)];
   const throttle = checkLogin(throttleKeys);
   if (!throttle.allowed) return errorPage("Too many authorization attempts. Please wait before trying again.", 429);
 
