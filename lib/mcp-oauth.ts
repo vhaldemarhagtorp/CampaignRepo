@@ -105,38 +105,44 @@ export function exchangeAuthorizationCode(input: {
 }) {
   if (!/^[A-Za-z0-9._~-]{43,128}$/.test(input.codeVerifier)) throw new Error("invalid_grant");
   const challenge = crypto.createHash("sha256").update(input.codeVerifier).digest("base64url");
-  const row = db.prepare("SELECT * FROM mcp_oauth_codes WHERE codeHash=?").get(digest(input.code)) as any;
-  if (!row || row.consumedAt || row.expiresAt <= now() || row.clientId !== input.clientId ||
-      row.redirectUri !== input.redirectUri || row.resource !== input.resource || row.codeChallenge !== challenge) {
-    throw new Error("invalid_grant");
-  }
-  const consume = db.prepare("UPDATE mcp_oauth_codes SET consumedAt=? WHERE codeHash=? AND consumedAt IS NULL AND expiresAt>?")
-    .run(now(), digest(input.code), now());
-  if (consume.changes !== 1) throw new Error("invalid_grant");
-  return issueTokenPair(row.userId, row.clientId, row.resource, row.scope);
+  return db.transaction(() => {
+    const row = db.prepare("SELECT * FROM mcp_oauth_codes WHERE codeHash=?").get(digest(input.code)) as any;
+    if (!row || row.consumedAt || row.expiresAt <= now() || row.clientId !== input.clientId ||
+        row.redirectUri !== input.redirectUri || row.resource !== input.resource || row.codeChallenge !== challenge) {
+      throw new Error("invalid_grant");
+    }
+    const consume = db.prepare("UPDATE mcp_oauth_codes SET consumedAt=? WHERE codeHash=? AND consumedAt IS NULL AND expiresAt>?")
+      .run(now(), digest(input.code), now());
+    if (consume.changes !== 1) throw new Error("invalid_grant");
+    return issueTokenPair(row.userId, row.clientId, row.resource, row.scope);
+  }).immediate();
 }
 
 export function rotateRefreshToken(input: { refreshToken: string; clientId: string; resource: string }) {
-  const tokenHash = digest(input.refreshToken);
-  const row = db.prepare("SELECT * FROM mcp_oauth_tokens WHERE tokenHash=? AND tokenType='refresh'").get(tokenHash) as any;
-  if (!row) throw new Error("invalid_grant");
-  if (row.revokedAt) {
-    // Reuse of a rotated refresh token revokes the complete token family.
-    db.prepare("UPDATE mcp_oauth_tokens SET revokedAt=COALESCE(revokedAt,?) WHERE familyId=?").run(now(), row.familyId);
-    throw new Error("invalid_grant");
-  }
-  if (row.expiresAt <= now() || row.clientId !== input.clientId || row.resource !== input.resource) {
-    throw new Error("invalid_grant");
-  }
-  const next = issueTokenPair(row.userId, row.clientId, row.resource, row.scope, row.familyId);
-  const nextHash = digest(next.refresh_token);
-  const changed = db.prepare("UPDATE mcp_oauth_tokens SET revokedAt=?,replacedByHash=? WHERE tokenHash=? AND revokedAt IS NULL")
-    .run(now(), nextHash, tokenHash);
-  if (changed.changes !== 1) {
-    db.prepare("UPDATE mcp_oauth_tokens SET revokedAt=COALESCE(revokedAt,?) WHERE familyId=?").run(now(), row.familyId);
-    throw new Error("invalid_grant");
-  }
-  return next;
+  const result = db.transaction(() => {
+    const tokenHash = digest(input.refreshToken);
+    const row = db.prepare("SELECT * FROM mcp_oauth_tokens WHERE tokenHash=? AND tokenType='refresh'").get(tokenHash) as any;
+    if (!row) return { error: true as const };
+    if (row.revokedAt) {
+      // Reuse of a rotated refresh token revokes the complete token family.
+      db.prepare("UPDATE mcp_oauth_tokens SET revokedAt=COALESCE(revokedAt,?) WHERE familyId=?").run(now(), row.familyId);
+      return { error: true as const };
+    }
+    if (row.expiresAt <= now() || row.clientId !== input.clientId || row.resource !== input.resource) {
+      return { error: true as const };
+    }
+    const next = issueTokenPair(row.userId, row.clientId, row.resource, row.scope, row.familyId);
+    const nextHash = digest(next.refresh_token);
+    const changed = db.prepare("UPDATE mcp_oauth_tokens SET revokedAt=?,replacedByHash=? WHERE tokenHash=? AND revokedAt IS NULL")
+      .run(now(), nextHash, tokenHash);
+    if (changed.changes !== 1) {
+      db.prepare("UPDATE mcp_oauth_tokens SET revokedAt=COALESCE(revokedAt,?) WHERE familyId=?").run(now(), row.familyId);
+      return { error: true as const };
+    }
+    return { value: next };
+  }).immediate();
+  if ("error" in result) throw new Error("invalid_grant");
+  return result.value;
 }
 
 export function resolveMcpOAuthAccessToken(token: string, resource: string): McpOAuthUser | null {
