@@ -1,6 +1,6 @@
-# MCP OAuth 2.1 — implementation assessment and design
+# CampaignRepo MCP OAuth 2.1 — implementation and deployment notes
 
-Status: design proposal; no production behavior changed.
+Status: implemented on `feat/mcp-oauth-2-1`; awaiting final CI and live ChatGPT end-to-end verification. Nothing has been deployed to the VPS.
 
 ## Existing implementation
 
@@ -16,9 +16,9 @@ Status: design proposal; no production behavior changed.
 
 Keep website sign-in OAuth (Google/GitHub) separate from MCP authorization. The local CampaignRepo account/session is the user identity for granting an MCP client access. Existing personal MCP tokens remain supported for clients that accept a manually supplied bearer token; they are not a substitute for ChatGPT's interactive OAuth connection flow.
 
-## Proposed architecture
+## Implemented architecture
 
-Implement the MCP authorization server in CampaignRepo, reusing local user sessions and the existing SQLite database:
+The branch implements the following authorization server in CampaignRepo, reusing local user sessions and the existing SQLite database:
 
 1. Resource metadata at `/.well-known/oauth-protected-resource` (and, if needed for path-based discovery, the MCP-path variant). Advertise the canonical HTTPS MCP resource URL and authorization-server issuer.
 2. Authorization-server metadata at `/.well-known/oauth-authorization-server`, with issuer, authorization/token endpoints, supported grants, scopes, `code_challenge_methods_supported: ["S256"]`, and supported token endpoint client-auth methods.
@@ -26,7 +26,7 @@ Implement the MCP authorization server in CampaignRepo, reusing local user sessi
 4. Token endpoint: exchange code only once, verify PKCE, client and redirect URI, and resource binding; issue short-lived access token and rotating refresh token. Support refresh-token reuse detection/revocation.
 5. Resource-server auth: accept OAuth bearer access tokens as well as existing personal API tokens. Verify token hash, expiry, revocation, user enabled state, resource/audience and scopes on every MCP data request. Return 401 with a correct `WWW-Authenticate` metadata challenge when missing/invalid.
 6. Keep the current MCP tool authorization rules (campaign membership, GM/player role, approval workflow) as an additional authorization layer. OAuth scopes must not bypass campaign permissions.
-7. Add migrations, cleanup for expired grants/codes, rate limits on authorization/token endpoints, CSRF/state protections, and audit-safe logs (never log secrets or codes).
+7. SQLite tables are created idempotently; authorization/token endpoints use the existing in-process login throttle; consent is protected by a user-bound CSRF token; state is preserved and returned. A periodic cleanup scheduler for expired artifacts remains a follow-up item.
 
 ## Client registration direction
 
@@ -45,7 +45,7 @@ Prefer Client ID Metadata Documents (CIMD) for ChatGPT when supported by the cur
 - Do not change, stop, remove, or proxy through RPG Engine. CampaignRepo remains the only application involved.
 - Do not change the live VPS until tests pass and a backup/rollback plan is approved.
 
-## Verification / acceptance criteria
+## Verification / remaining before deployment
 
 - Discovery documents are valid and self-consistent; issuer and resource values are canonical HTTPS URLs.
 - Authorization rejects unsupported response types, unknown clients, mismatched redirect URIs, missing/invalid state, unsupported scopes, missing resource, and non-S256 PKCE.
@@ -54,5 +54,7 @@ Prefer Client ID Metadata Documents (CIMD) for ChatGPT when supported by the cur
 - Refresh rotates tokens; replay of an old refresh token is detected and handled safely.
 - Expired/revoked/disabled-user/wrong-audience tokens fail with 401 and the protected-resource challenge.
 - Existing PAT authentication remains compatible.
-- Existing MCP tests continue to pass; add route, database, security and end-to-end OAuth tests.
-- Run `npm run typecheck`, `npm test`, and `npm run build` in CI before deployment.
+- CI currently runs `npm run typecheck`, `npm test`, and `npm run build`; the original implementation commit passed all three. Later compatibility and tool-level auth changes are being re-verified on the latest branch head.
+- Unit coverage includes PKCE, audience binding, authorization-code replay, refresh-token rotation/reuse, ChatGPT CIMD auth-method negotiation, unauthenticated tool discovery and tool-level OAuth challenges.
+- Still required: verify the exact deployed ChatGPT connector configuration and complete a real authorization/refresh/tool-call/revocation round trip against a staging instance.
+- No production VPS deployment until final CI is green and a backup/rollback plan is approved.
