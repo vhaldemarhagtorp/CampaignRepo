@@ -33,7 +33,9 @@ export async function fetchOAuthClientMetadata(clientId: string): Promise<OAuthC
   try { data = JSON.parse(raw); } catch { throw new Error("invalid_client"); }
   if (data.client_id !== clientId || typeof data.client_name !== "string" ||
       !Array.isArray(data.redirect_uris) || !Array.isArray(data.grant_types) ||
-      !Array.isArray(data.response_types) || data.token_endpoint_auth_method !== "none" ||
+      !Array.isArray(data.response_types) ||
+      !Array.isArray(data.token_endpoint_auth_methods_supported) ||
+      !data.token_endpoint_auth_methods_supported.includes("none") ||
       !data.grant_types.includes("authorization_code") || !data.grant_types.includes("refresh_token") ||
       !data.response_types.includes("code")) throw new Error("invalid_client");
   const redirects = data.redirect_uris.filter((value: unknown) => typeof value === "string" && isAllowedRedirectUri(value));
@@ -44,6 +46,8 @@ export async function fetchOAuthClientMetadata(clientId: string): Promise<OAuthC
     redirect_uris: redirects,
     grant_types: data.grant_types,
     response_types: data.response_types,
+    // The authorization server advertises only "none"; ChatGPT's supported
+    // methods include "none" even when its legacy singular preference is private_key_jwt.
     token_endpoint_auth_method: "none"
   };
 }
