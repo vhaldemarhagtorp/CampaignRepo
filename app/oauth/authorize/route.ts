@@ -3,6 +3,7 @@ import { currentUser } from "@/lib/auth";
 import { createPendingAuthorization, deletePendingAuthorization, getPendingAuthorization, issueAuthorizationCode } from "@/lib/mcp-oauth";
 import { fetchOAuthClientMetadata } from "@/lib/oauth-client";
 import { publicUrl } from "@/lib/url";
+import { checkLogin, clientIp, recordFailure, recordSuccess } from "@/lib/login-throttle";
 
 export const dynamic = "force-dynamic";
 
@@ -32,18 +33,23 @@ export async function GET(req: NextRequest) {
   const resource = q.get("resource") || "";
   const responseType = q.get("response_type") || "";
   const scope = q.get("scope") || "mcp:tools";
+  const throttleKeys = ["mcp-oauth-client:" + (clientId || "unknown"), "mcp-oauth-ip:" + clientIp(req)];
+  const throttle = checkLogin(throttleKeys);
+  if (!throttle.allowed) return errorPage("Too many authorization attempts. Please wait before trying again.", 429);
 
   if (responseType !== "code" || !state || state.length > 1024 || method !== "S256" ||
       !/^[A-Za-z0-9_-]{43,128}$/.test(challenge) || scope !== "mcp:tools") {
+    recordFailure(throttleKeys);
     return errorPage("Invalid authorization request. Authorization Code with PKCE S256 and the mcp:tools scope are required.");
   }
 
   let client;
   try { client = await fetchOAuthClientMetadata(clientId); }
-  catch { return errorPage("The OAuth client could not be verified.", 400); }
-  if (!client.redirect_uris.includes(redirectUri)) return errorPage("The redirect URI is not registered for this client.");
+  catch { recordFailure(throttleKeys); return errorPage("The OAuth client could not be verified.", 400); }
+  if (!client.redirect_uris.includes(redirectUri)) { recordFailure(throttleKeys); return errorPage("The redirect URI is not registered for this client."); }
   const expectedResource = publicUrl(req, "/api/mcp").toString();
-  if (resource !== expectedResource) return errorPage("The requested resource does not match this MCP server.");
+  if (resource !== expectedResource) { recordFailure(throttleKeys); return errorPage("The requested resource does not match this MCP server."); }
+  recordSuccess(throttleKeys);
 
   const user = await currentUser();
   if (!user) {
@@ -58,7 +64,7 @@ export async function GET(req: NextRequest) {
     codeChallenge: challenge, resource, scope, userId: user.id
   });
   const action = publicUrl(req, "/oauth/authorize").toString();
-  return new NextResponse(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize CampaignRepo</title><style>body{font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#171717}main{border:1px solid #ddd;border-radius:16px;padding:28px}button{padding:12px 18px;border-radius:8px;border:0;background:#171717;color:white;font-size:15px;cursor:pointer}.secondary{background:#eee;color:#171717;margin-left:8px}.muted{color:#666}</style></head><body><main><h1>Connect ${html(client.client_name)}</h1><p>This application is requesting access to your CampaignRepo account.</p><p><strong>Permission:</strong> Read and manage campaign information using your existing CampaignRepo access.</p><p class="muted">Campaign membership and GM/player permissions continue to apply. You can revoke this connection by revoking its OAuth tokens.</p><form method="post" action="${html(action)}"><input type="hidden" name="request_id" value="${html(pending.id)}"><input type="hidden" name="csrf" value="${html(pending.csrf)}"><button name="decision" value="allow">Authorize</button><button class="secondary" name="decision" value="deny">Cancel</button></form></main></body></html>`, {
+  return new NextResponse(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize CampaignRepo</title><style>body{font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#171717}main{border:1px solid #ddd;border-radius:16px;padding:28px}button{padding:12px 18px;border-radius:8px;border:0;background:#171717;color:white;font-size:15px;cursor:pointer}.secondary{background:#eee;color:#171717;margin-left:8px}.muted{color:#666}</style></head><body><main><h1>Connect ${html(client.client_name)}</h1><p>This application is requesting access to your CampaignRepo account.</p><p><strong>Permission:</strong> Read and manage campaign information using your existing CampaignRepo access.</p><p><strong>Redirect host:</strong> ${html(new URL(redirectUri).host)}</p><p class="muted">Campaign membership and GM/player permissions continue to apply. You can revoke this connection by revoking its OAuth tokens.</p><form method="post" action="${html(action)}"><input type="hidden" name="request_id" value="${html(pending.id)}"><input type="hidden" name="csrf" value="${html(pending.csrf)}"><button name="decision" value="allow">Authorize</button><button class="secondary" name="decision" value="deny">Cancel</button></form></main></body></html>`, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" }
   });
 }
