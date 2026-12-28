@@ -176,7 +176,11 @@ export async function GET(req: Request) {
   try {
     user = await requireApiUser(req);
   } catch {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const resourceMetadata = new URL("/.well-known/oauth-protected-resource/api/mcp", req.url).toString();
+    return NextResponse.json({ error: "Unauthorized" }, {
+      status: 401,
+      headers: { "WWW-Authenticate": 'Bearer resource_metadata="' + resourceMetadata + '", scope="mcp:tools"' }
+    });
   }
   return NextResponse.json({
     name: "CampaignRepo MCP",
@@ -232,7 +236,11 @@ export async function POST(req: Request) {
   try {
     user = await requireApiUser(req);
   } catch {
-    return rpcError(body.id, -32001, "Unauthorized", 401);
+    const resourceMetadata = new URL("/.well-known/oauth-protected-resource/api/mcp", req.url).toString();
+    return NextResponse.json({ jsonrpc: "2.0", id: body.id, error: { code: -32001, message: "Unauthorized" } }, {
+      status: 401,
+      headers: { "WWW-Authenticate": 'Bearer resource_metadata="' + resourceMetadata + '", scope="mcp:tools"' }
+    });
   }
 
   if (body.method === "resources/list") {
