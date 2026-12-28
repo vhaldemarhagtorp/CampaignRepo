@@ -232,27 +232,6 @@ export async function POST(req: Request) {
     return new NextResponse(null, { status: 202 });
   }
 
-  let user: Awaited<ReturnType<typeof requireApiUser>>;
-  try {
-    user = await requireApiUser(req);
-  } catch {
-    const resourceMetadata = new URL("/.well-known/oauth-protected-resource/api/mcp", req.url).toString();
-    return NextResponse.json({ jsonrpc: "2.0", id: body.id, error: { code: -32001, message: "Unauthorized" } }, {
-      status: 401,
-      headers: { "WWW-Authenticate": 'Bearer resource_metadata="' + resourceMetadata + '", scope="mcp:tools"' }
-    });
-  }
-
-  if (body.method === "resources/list") {
-    return rpc(body.id, {
-      resources: listCampaigns(user.id).map((campaign) => ({
-        uri: `campaignrepo://campaign/${campaign.id}/pages`,
-        name: campaign.name,
-        description: campaign.storageBackend === "local" ? (campaign.localPath || "local") : `${campaign.owner}/${campaign.repo}`
-      }))
-    });
-  }
-
   if (body.method === "tools/list") {
     const campaignId = { type: "number", description: "Numeric campaign id (the number in the campaign URL)." };
     const obj = (properties: Record<string, unknown>, required: string[]) => ({ type: "object", properties, required });
@@ -273,7 +252,41 @@ export async function POST(req: Request) {
         { name: "list_review_queue", description: "List unapproved or rejected pages awaiting GM review.", inputSchema: obj({ campaignId }, ["campaignId"]) },
         { name: "review_page", description: "Approve or reject a page from the GM review queue.", inputSchema: obj({ campaignId, slug: { type: "string" }, decision: { type: "string", enum: ["approved", "rejected"] } }, ["campaignId", "slug", "decision"]) },
         { name: "get_repo_setup_instructions", description: "Return instructions for building or repairing a campaign repo.", inputSchema: obj({ campaignId }, ["campaignId"]) }
-      ]
+      ].map((tool) => ({ ...tool, _meta: { securitySchemes: [{ type: "oauth2", scopes: ["mcp:tools"] }] } }))
+    });
+  }
+
+
+  let user: Awaited<ReturnType<typeof requireApiUser>>;
+  try {
+    user = await requireApiUser(req);
+  } catch {
+    const resourceMetadata = new URL("/.well-known/oauth-protected-resource/api/mcp", req.url).toString();
+    const challenge = 'Bearer error="invalid_token", error_description="Authentication required"';
+    if (body.method === "tools/call") {
+      return NextResponse.json({
+        jsonrpc: "2.0",
+        id: body.id,
+        result: {
+          content: [{ type: "text", text: "Authentication required. Connect your CampaignRepo account to continue." }],
+          isError: true,
+          _meta: { "mcp/www_authenticate": [challenge] }
+        }
+      }, { headers: { "WWW-Authenticate": 'Bearer resource_metadata="' + resourceMetadata + '", scope="mcp:tools"' } });
+    }
+    return NextResponse.json({ jsonrpc: "2.0", id: body.id, error: { code: -32001, message: "Unauthorized" } }, {
+      status: 401,
+      headers: { "WWW-Authenticate": 'Bearer resource_metadata="' + resourceMetadata + '", scope="mcp:tools"' }
+    });
+  }
+
+  if (body.method === "resources/list") {
+    return rpc(body.id, {
+      resources: listCampaigns(user.id).map((campaign) => ({
+        uri: `campaignrepo://campaign/${campaign.id}/pages`,
+        name: campaign.name,
+        description: campaign.storageBackend === "local" ? (campaign.localPath || "local") : `${campaign.owner}/${campaign.repo}`
+      }))
     });
   }
 
